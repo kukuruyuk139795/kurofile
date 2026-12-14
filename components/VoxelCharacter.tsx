@@ -5,6 +5,7 @@ import { useFrame, ThreeEvent } from "@react-three/fiber";
 import { Html } from "@react-three/drei";
 import * as THREE from "three";
 import type { InteractionEvent } from "./SceneCanvas";
+import { playObjectSound } from "@/lib/retroAudio";
 
 export type OutfitType = "casual" | "sma" | "kuliah" | "kerja";
 
@@ -269,6 +270,7 @@ export default function VoxelCharacter({
     actionTimerRef.current = 0;
     isInteractiveWaveRef.current = true;
     objectReactionRef.current = null;
+    playObjectSound("jump");
 
     setBubbleMessage(CLICK_ACTIVITY_DIALOGS[outfit]);
     setShowBubble(true);

@@ -1,10 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Canvas } from "@react-three/fiber";
 import { ContactShadows, OrbitControls, Sparkles } from "@react-three/drei";
 import VoxelCharacter, { OutfitType } from "./VoxelCharacter";
 import VoxelRoom from "./VoxelRoom";
+import {
+  playObjectSound,
+  playOutfitSound,
+  setSoundEnabled,
+} from "@/lib/retroAudio";
 
 export interface InteractionEvent {
   type: string;
@@ -20,19 +25,54 @@ export default function SceneCanvas({ outfit, dialogText }: SceneCanvasProps) {
   const [interactionEvent, setInteractionEvent] =
     useState<InteractionEvent | null>(null);
   const [lampOn, setLampOn] = useState<boolean>(true);
+  const [soundOn, setSoundOn] = useState<boolean>(false);
+  const prevOutfitRef = useRef<OutfitType>(outfit);
+
+  useEffect(() => {
+    if (prevOutfitRef.current === outfit) return;
+    prevOutfitRef.current = outfit;
+    playOutfitSound(outfit);
+  }, [outfit]);
+
+  const handleToggleSound = () => {
+    const next = !soundOn;
+    setSoundOn(next);
+    void setSoundEnabled(next).then(() => {
+      if (next) {
+        playObjectSound("check_board");
+      }
+    });
+  };
 
   const handleObjectInteract = (type: string) => {
     setInteractionEvent({ type, id: Date.now() });
+    playObjectSound(type);
   };
 
   const handleToggleLamp = () => {
     setLampOn((prev) => !prev);
+    playObjectSound("lamp_toggle");
   };
 
   const isCasualDimmed = outfit === "casual" && !lampOn;
 
   return (
-    <Canvas
+    <div className="relative h-full w-full">
+      {/* Compact 8-bit audio toggle pill */}
+      <button
+        type="button"
+        onClick={handleToggleSound}
+        aria-pressed={soundOn}
+        className={`absolute top-14 right-3 z-20 cursor-pointer rounded-full border px-3 py-1.5 text-[11px] font-medium shadow-sm backdrop-blur-md transition-all lg:top-5 lg:right-5 ${
+          soundOn
+            ? "border-sky-300 bg-slate-900 text-white"
+            : "border-slate-200/85 bg-white/85 text-slate-600 hover:bg-white hover:text-slate-900"
+        }`}
+      >
+        {soundOn ? "🔊 8-Bit SFX" : "🔇 Audio Off"}
+      </button>
+
+      <Canvas
       shadows
       dpr={[1, 2]}
       gl={{ antialias: true, alpha: true }}
@@ -113,5 +153,6 @@ export default function SceneCanvas({ outfit, dialogText }: SceneCanvasProps) {
         maxPolarAngle={Math.PI / 2.4}
       />
     </Canvas>
+    </div>
   );
 }
