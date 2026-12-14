@@ -1,9 +1,15 @@
 "use client";
 
+import { useState } from "react";
 import { Canvas } from "@react-three/fiber";
-import { ContactShadows, OrbitControls } from "@react-three/drei";
+import { ContactShadows, OrbitControls, Sparkles } from "@react-three/drei";
 import VoxelCharacter, { OutfitType } from "./VoxelCharacter";
 import VoxelRoom from "./VoxelRoom";
+
+export interface InteractionEvent {
+  type: string;
+  id: number;
+}
 
 interface SceneCanvasProps {
   outfit: OutfitType;
@@ -11,6 +17,20 @@ interface SceneCanvasProps {
 }
 
 export default function SceneCanvas({ outfit, dialogText }: SceneCanvasProps) {
+  const [interactionEvent, setInteractionEvent] =
+    useState<InteractionEvent | null>(null);
+  const [lampOn, setLampOn] = useState<boolean>(true);
+
+  const handleObjectInteract = (type: string) => {
+    setInteractionEvent({ type, id: Date.now() });
+  };
+
+  const handleToggleLamp = () => {
+    setLampOn((prev) => !prev);
+  };
+
+  const isCasualDimmed = outfit === "casual" && !lampOn;
+
   return (
     <Canvas
       shadows
@@ -19,15 +39,20 @@ export default function SceneCanvas({ outfit, dialogText }: SceneCanvasProps) {
       camera={{ position: [5.2, 4.6, 5.2], fov: 32 }}
       className="h-full w-full"
     >
-      {/* Soft ambient fill */}
-      <ambientLight intensity={0.8} />
+      {/* Soft sky-to-floor bounce illumination (dims gently when casual lamp is off) */}
+      <hemisphereLight
+        args={["#e0f2fe", "#d6b89c", isCasualDimmed ? 0.28 : 0.55]}
+      />
 
-      {/* Main key light casting crisp isometric diorama shadows */}
+      {/* Gentle ambient base */}
+      <ambientLight intensity={isCasualDimmed ? 0.22 : 0.45} />
+
+      {/* Main key light with high-res crisp voxel shadows */}
       <directionalLight
         position={[4.5, 7.2, 4.2]}
-        intensity={1.55}
+        intensity={isCasualDimmed ? 0.72 : 1.55}
         castShadow
-        shadow-mapSize={[1024, 1024]}
+        shadow-mapSize={[2048, 2048]}
         shadow-camera-near={1}
         shadow-camera-far={20}
         shadow-camera-left={-3.6}
@@ -37,16 +62,36 @@ export default function SceneCanvas({ outfit, dialogText }: SceneCanvasProps) {
         shadow-bias={-0.0005}
       />
 
-      {/* Cool rim/fill light so wall corners & voxel silhouettes stay legible */}
+      {/* Subtle back rim light so character and prop silhouettes pop cleanly */}
       <directionalLight
-        position={[-3.5, 3.8, -3]}
-        intensity={0.45}
+        position={[-3.5, 3.8, -3.5]}
+        intensity={isCasualDimmed ? 0.25 : 0.45}
         color="#bfdbfe"
       />
 
       {/* Isometric Living Diorama */}
-      <VoxelRoom theme={outfit} />
-      <VoxelCharacter outfit={outfit} dialogText={dialogText} />
+      <VoxelRoom
+        theme={outfit}
+        lampOn={lampOn}
+        onToggleLamp={handleToggleLamp}
+        onObjectInteract={handleObjectInteract}
+      />
+      <VoxelCharacter
+        outfit={outfit}
+        dialogText={dialogText}
+        interactionEvent={interactionEvent}
+      />
+
+      {/* Subtle floating light dust particles inside the diorama */}
+      <Sparkles
+        position={[0, 1.1, 0]}
+        count={25}
+        scale={4}
+        size={1.5}
+        speed={0.2}
+        opacity={isCasualDimmed ? 0.2 : 0.35}
+        color="#fef9c3"
+      />
 
       <ContactShadows
         position={[0, -0.19, 0]}

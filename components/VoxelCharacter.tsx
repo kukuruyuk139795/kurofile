@@ -4,12 +4,14 @@ import { useEffect, useRef, useState } from "react";
 import { useFrame, ThreeEvent } from "@react-three/fiber";
 import { Html } from "@react-three/drei";
 import * as THREE from "three";
+import type { InteractionEvent } from "./SceneCanvas";
 
 export type OutfitType = "casual" | "sma" | "kuliah" | "kerja";
 
 interface VoxelCharacterProps {
   outfit: OutfitType;
   dialogText?: string;
+  interactionEvent?: InteractionEvent | null;
 }
 
 interface OutfitPalette {
@@ -28,8 +30,8 @@ export const OUTFIT_CONFIG: Record<OutfitType, OutfitPalette> = {
     topAccent: "#172e4d",
     innerShirt: "#e2e8f0",
     pants: "#1f2937",
-    shoes: "#f8fafc",
-    shoeSole: "#cbd5e1",
+    shoes: "#334155",
+    shoeSole: "#ffffff",
     dialog: "Mode santai! Halo, selamat datang di portofolio saya.",
   },
   sma: {
@@ -47,7 +49,7 @@ export const OUTFIT_CONFIG: Record<OutfitType, OutfitPalette> = {
     innerShirt: "#f8fafc",
     pants: "#2563eb",
     shoes: "#e2e8f0",
-    shoeSole: "#334155",
+    shoeSole: "#ffffff",
     dialog: "Masa kuliah! Eksplorasi coding, algoritma & proyek seru.",
   },
   kerja: {
@@ -115,6 +117,7 @@ function VoxelBox({
 export default function VoxelCharacter({
   outfit,
   dialogText,
+  interactionEvent,
 }: VoxelCharacterProps) {
   const rootRef = useRef<THREE.Group>(null);
   const upperBodyRef = useRef<THREE.Group>(null);
@@ -132,6 +135,12 @@ export default function VoxelCharacter({
   const transitionTimerRef = useRef<number>(0);
   const isTransitioningRef = useRef<boolean>(false);
   const prevOutfitRef = useRef<OutfitType>(outfit);
+  const lastInteractionIdRef = useRef<number | null>(null);
+  const objectReactionRef = useRef<{
+    type: string;
+    elapsed: number;
+    duration: number;
+  } | null>(null);
   const bubbleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [hovered, setHovered] = useState(false);
@@ -167,6 +176,7 @@ export default function VoxelCharacter({
     transitionTimerRef.current = 0;
     isTransitioningRef.current = true;
     isInteractiveWaveRef.current = false;
+    objectReactionRef.current = null;
 
     const nextText = dialogText ?? OUTFIT_CONFIG[outfit].dialog;
     const openTimer = setTimeout(() => {
@@ -186,10 +196,79 @@ export default function VoxelCharacter({
     };
   }, [outfit, dialogText]);
 
+  useEffect(() => {
+    if (
+      !interactionEvent ||
+      interactionEvent.id === lastInteractionIdRef.current
+    ) {
+      return;
+    }
+    lastInteractionIdRef.current = interactionEvent.id;
+    isInteractiveWaveRef.current = false;
+
+    const reactionConfig: Record<
+      string,
+      { duration: number; dialog?: string }
+    > = {
+      check_board: {
+        duration: 2.5,
+        dialog: "Materi algoritma hari ini seru juga!",
+      },
+      write_fast: {
+        duration: 3.0,
+      },
+      study_focus: {
+        duration: 3.0,
+      },
+      drink_coffee: {
+        duration: 2.0,
+        dialog: "Kopi dulu biar ide ngalir!",
+      },
+      code_boost: {
+        duration: 3.0,
+        dialog: "Compiling kode... gas terus!",
+      },
+      relax_vibe: {
+        duration: 2.5,
+        dialog: "Santai sejenak sebelum lanjut ngoding!",
+      },
+    };
+
+    const config = reactionConfig[interactionEvent.type];
+    if (!config) return;
+
+    objectReactionRef.current = {
+      type: interactionEvent.type,
+      elapsed: 0,
+      duration: config.duration,
+    };
+
+    let openTimer: ReturnType<typeof setTimeout> | undefined;
+    if (config.dialog) {
+      const dialogTextForEvent = config.dialog;
+      openTimer = setTimeout(() => {
+        setBubbleMessage(dialogTextForEvent);
+        setShowBubble(true);
+      }, 0);
+
+      if (bubbleTimerRef.current) {
+        clearTimeout(bubbleTimerRef.current);
+      }
+      bubbleTimerRef.current = setTimeout(() => {
+        setShowBubble(false);
+      }, BUBBLE_DURATION_MS);
+    }
+
+    return () => {
+      if (openTimer) clearTimeout(openTimer);
+    };
+  }, [interactionEvent]);
+
   const handleCharacterClick = (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation();
     actionTimerRef.current = 0;
     isInteractiveWaveRef.current = true;
+    objectReactionRef.current = null;
 
     setBubbleMessage(CLICK_ACTIVITY_DIALOGS[outfit]);
     setShowBubble(true);
@@ -323,12 +402,83 @@ export default function VoxelCharacter({
       }
     }
 
-    // 3. Click interactive wave overrides routine for 3 seconds
+    // 3. Click interactive wave & diorama object reactions
     let clickJumpHeight = 0;
     let clickUpperLift = 0;
     let waveActive = autoWaving;
     let waveTime = bt;
     let waveStrength = 1;
+    let isOverrideWave = false;
+
+    if (objectReactionRef.current) {
+      objectReactionRef.current.elapsed += delta;
+      const { type, elapsed, duration } = objectReactionRef.current;
+
+      if (elapsed >= duration) {
+        objectReactionRef.current = null;
+      } else {
+        waveActive = false;
+        if (type === "check_board") {
+          upperBodyTargetYaw = -0.38;
+          upperBodyTargetPitch = 0;
+          headTargetYaw = -0.92;
+          headTargetPitch = -0.14;
+          rightArmTargetX = -0.85;
+          rightArmTargetZ = 0.06;
+          leftArmTargetX = -0.85;
+          leftArmTargetZ = -0.08;
+        } else if (type === "write_fast") {
+          upperBodyTargetPitch = 0.12;
+          upperBodyTargetYaw = 0;
+          headTargetYaw = 0.06;
+          headTargetPitch = 0.38;
+          rightArmTargetX = -1.12 + Math.sin(elapsed * 22) * 0.08;
+          rightArmTargetZ = 0.14 + Math.cos(elapsed * 18) * 0.1;
+          leftArmTargetX = -0.98;
+          leftArmTargetZ = -0.14;
+        } else if (type === "study_focus") {
+          upperBodyTargetPitch = 0.1;
+          upperBodyTargetYaw = 0;
+          headTargetYaw = Math.sin(elapsed * 2.5) * 0.18;
+          headTargetPitch = 0.34;
+          rightArmTargetX = -1.08 + Math.sin(elapsed * 18) * 0.08;
+          rightArmTargetZ = 0.06;
+          leftArmTargetX = -1.08 - Math.sin(elapsed * 18) * 0.08;
+          leftArmTargetZ = -0.06;
+        } else if (type === "drink_coffee") {
+          // Lift right arm up near mouth as if sipping coffee
+          upperBodyTargetPitch = 0;
+          upperBodyTargetYaw = -0.05;
+          headTargetYaw = -0.08;
+          headTargetPitch = -0.18;
+          rightArmTargetX = -1.72;
+          rightArmTargetZ = 0.42;
+          leftArmTargetX = -0.85;
+          leftArmTargetZ = -0.06;
+        } else if (type === "code_boost") {
+          upperBodyTargetPitch = 0.08;
+          upperBodyTargetYaw = 0;
+          headTargetYaw = Math.sin(elapsed * 3.2) * 0.28;
+          headTargetPitch = 0.14;
+          rightArmTargetX = -1.08 + Math.sin(elapsed * 24) * 0.095;
+          rightArmTargetZ = 0.06;
+          leftArmTargetX = -1.08 - Math.sin(elapsed * 24) * 0.095;
+          leftArmTargetZ = -0.06;
+        } else if (type === "relax_vibe") {
+          waveActive = true;
+          isOverrideWave = true;
+          waveTime = elapsed;
+          waveStrength =
+            elapsed > duration - 0.35 ? (duration - elapsed) / 0.35 : 1;
+          headTargetYaw = 0.52;
+          headTargetPitch = -0.08;
+          upperBodyTargetYaw = 0.1;
+          if (!isSeated && elapsed < 0.45) {
+            clickJumpHeight = Math.sin((elapsed / 0.45) * Math.PI) * 0.28;
+          }
+        }
+      }
+    }
 
     if (isInteractiveWaveRef.current) {
       actionTimerRef.current += delta;
@@ -338,6 +488,7 @@ export default function VoxelCharacter({
         isInteractiveWaveRef.current = false;
       } else {
         waveActive = true;
+        isOverrideWave = true;
         waveTime = elapsed;
         waveStrength =
           elapsed > CLICK_WAVE_DURATION - 0.35
@@ -358,12 +509,15 @@ export default function VoxelCharacter({
     }
 
     if (waveActive) {
-      const waveCycle = autoWaving && !isInteractiveWaveRef.current
-        ? (bt % 12.0 >= 9.5 ? bt % 12.0 - 9.5 : bt % 11.5 - 9.0)
-        : waveTime;
+      const waveCycle =
+        autoWaving && !isOverrideWave
+          ? bt % 12.0 >= 9.5
+            ? (bt % 12.0) - 9.5
+            : (bt % 11.5) - 9.0
+          : waveTime;
       const fadeIn = Math.min(1, waveCycle / 0.25);
       const fadeOut =
-        autoWaving && !isInteractiveWaveRef.current
+        autoWaving && !isOverrideWave
           ? Math.min(1, (2.5 - waveCycle) / 0.3)
           : waveStrength;
       const blend = Math.max(0, Math.min(fadeIn, fadeOut));
@@ -423,10 +577,15 @@ export default function VoxelCharacter({
       rootRef.current.rotation.y = transitionSpinY;
     }
 
-    // Apply Upper Body breathing + posture twist
+    // Apply Upper Body breathing + posture twist smoothly
     if (upperBodyRef.current) {
-      upperBodyRef.current.position.y =
+      const targetUpperY =
         0.62 + Math.sin(t * 2.4) * 0.012 + clickUpperLift;
+      upperBodyRef.current.position.y = THREE.MathUtils.lerp(
+        upperBodyRef.current.position.y,
+        targetUpperY,
+        fastDamp
+      );
       upperBodyRef.current.rotation.y = THREE.MathUtils.lerp(
         upperBodyRef.current.rotation.y,
         upperBodyTargetYaw,
@@ -531,18 +690,36 @@ export default function VoxelCharacter({
         <group ref={kneeRef} position={[0, -0.24, 0]}>
           {/* Lower leg / calf */}
           <VoxelBox
-            position={[0, -0.13, 0]}
-            args={[0.215, 0.24, 0.235]}
+            position={[0, -0.115, 0]}
+            args={[0.215, 0.21, 0.235]}
             color={palette.pants}
             roughness={outfit === "kuliah" ? 0.85 : 0.72}
           />
+          {/* Pants bottom cuff for SMA & Kuliah */}
+          {(outfit === "sma" || outfit === "kuliah") && (
+            <VoxelBox
+              position={[0, -0.21, 0]}
+              args={[0.23, 0.04, 0.25]}
+              color={outfit === "sma" ? "#3b82f6" : "#1d4ed8"}
+              roughness={0.8}
+            />
+          )}
+          {/* White socks visible above loafers in SMA */}
+          {outfit === "sma" && (
+            <VoxelBox
+              position={[0, -0.245, 0.005]}
+              args={[0.185, 0.045, 0.205]}
+              color="#ffffff"
+              roughness={0.85}
+            />
+          )}
           {/* Shoe upper */}
           <VoxelBox
             position={[0, -0.29, 0.03]}
             args={[0.24, 0.1, 0.3]}
             color={palette.shoes}
-            roughness={outfit === "sma" || outfit === "kerja" ? 0.35 : 0.7}
-            metalness={outfit === "sma" || outfit === "kerja" ? 0.15 : 0.05}
+            roughness={outfit === "sma" || outfit === "kerja" ? 0.3 : 0.65}
+            metalness={outfit === "sma" || outfit === "kerja" ? 0.2 : 0.05}
           />
           {/* Shoe sole */}
           <VoxelBox
@@ -554,7 +731,7 @@ export default function VoxelCharacter({
           {/* Sneaker toe-cap accent */}
           {isSneaker && (
             <VoxelBox
-              position={[0, -0.3, 0.165]}
+              position={[0, -0.31, 0.165]}
               args={[0.2, 0.06, 0.04]}
               color={palette.shoeSole}
               roughness={0.7}
@@ -607,14 +784,23 @@ export default function VoxelCharacter({
           roughness={0.78}
         />
 
-        {/* Waistband / Belt detail for SMA & Kerja */}
+        {/* Waistband / Belt with Silver Buckle for SMA & Kerja */}
         {(outfit === "sma" || outfit === "kerja") && (
-          <VoxelBox
-            position={[0, 0.025, 0]}
-            args={[0.53, 0.05, 0.29]}
-            color="#111827"
-            roughness={0.5}
-          />
+          <>
+            <VoxelBox
+              position={[0, 0.025, 0]}
+              args={[0.53, 0.05, 0.29]}
+              color="#111827"
+              roughness={0.5}
+            />
+            <VoxelBox
+              position={[0, 0.025, 0.148]}
+              args={[0.08, 0.052, 0.02]}
+              color="#cbd5e1"
+              roughness={0.25}
+              metalness={0.75}
+            />
+          </>
         )}
 
         {/* Outfit-specific Torso Details */}
@@ -626,21 +812,36 @@ export default function VoxelCharacter({
               args={[0.32, 0.15, 0.03]}
               color={palette.topAccent}
             />
-            {/* Hoodie drawstrings */}
+            {/* Hoodie drawstrings + tips */}
             <VoxelBox
               position={[-0.07, 0.42, 0.148]}
-              args={[0.03, 0.16, 0.02]}
+              args={[0.026, 0.16, 0.02]}
               color={palette.innerShirt}
             />
             <VoxelBox
               position={[0.07, 0.42, 0.148]}
-              args={[0.03, 0.16, 0.02]}
+              args={[0.026, 0.16, 0.02]}
               color={palette.innerShirt}
             />
-            {/* Folded hood at back of neck */}
+            <VoxelBox
+              position={[-0.07, 0.33, 0.15]}
+              args={[0.032, 0.03, 0.022]}
+              color="#94a3b8"
+            />
+            <VoxelBox
+              position={[0.07, 0.33, 0.15]}
+              args={[0.032, 0.03, 0.022]}
+              color="#94a3b8"
+            />
+            {/* Folded hood + collar rim at back of neck */}
             <VoxelBox
               position={[0, 0.52, -0.14]}
               args={[0.42, 0.13, 0.12]}
+              color={palette.topAccent}
+            />
+            <VoxelBox
+              position={[0, 0.54, 0.09]}
+              args={[0.36, 0.05, 0.1]}
               color={palette.topAccent}
             />
           </>
@@ -648,6 +849,22 @@ export default function VoxelCharacter({
 
         {outfit === "sma" && (
           <>
+            {/* Button placket & tiny shirt buttons */}
+            <VoxelBox
+              position={[0, 0.28, 0.142]}
+              args={[0.06, 0.46, 0.01]}
+              color="#f1f5f9"
+            />
+            <VoxelBox
+              position={[0, 0.14, 0.148]}
+              args={[0.022, 0.022, 0.01]}
+              color="#94a3b8"
+            />
+            <VoxelBox
+              position={[0, 0.24, 0.148]}
+              args={[0.022, 0.022, 0.01]}
+              color="#94a3b8"
+            />
             {/* Shirt collar */}
             <VoxelBox
               position={[-0.09, 0.54, 0.135]}
@@ -659,7 +876,7 @@ export default function VoxelCharacter({
               args={[0.12, 0.06, 0.04]}
               color="#e2e8f0"
             />
-            {/* Tie knot & blade (blue-gray) */}
+            {/* Tie knot, blade & silver tie clip */}
             <VoxelBox
               position={[0, 0.5, 0.15]}
               args={[0.09, 0.07, 0.03]}
@@ -671,11 +888,18 @@ export default function VoxelCharacter({
               color={palette.topAccent}
             />
             <VoxelBox
+              position={[0, 0.33, 0.156]}
+              args={[0.088, 0.018, 0.022]}
+              color="#cbd5e1"
+              roughness={0.25}
+              metalness={0.75}
+            />
+            <VoxelBox
               position={[0, 0.19, 0.15]}
               args={[0.05, 0.05, 0.025]}
               color={palette.topAccent}
             />
-            {/* Left chest pocket + OSIS trim */}
+            {/* Left chest pocket + OSIS trim & mini emblem */}
             <VoxelBox
               position={[0.15, 0.36, 0.145]}
               args={[0.11, 0.12, 0.02]}
@@ -685,6 +909,11 @@ export default function VoxelCharacter({
               position={[0.15, 0.41, 0.152]}
               args={[0.11, 0.025, 0.015]}
               color="#2563eb"
+            />
+            <VoxelBox
+              position={[0.15, 0.35, 0.155]}
+              args={[0.045, 0.045, 0.01]}
+              color="#facc15"
             />
           </>
         )}
@@ -696,6 +925,17 @@ export default function VoxelCharacter({
               position={[0, 0.29, 0.142]}
               args={[0.16, 0.5, 0.02]}
               color={palette.innerShirt}
+            />
+            {/* Neat shirt collar */}
+            <VoxelBox
+              position={[-0.07, 0.53, 0.146]}
+              args={[0.08, 0.055, 0.025]}
+              color="#ffffff"
+            />
+            <VoxelBox
+              position={[0.07, 0.53, 0.146]}
+              args={[0.08, 0.055, 0.025]}
+              color="#ffffff"
             />
             {/* Jacket lapels */}
             <VoxelBox
@@ -725,7 +965,7 @@ export default function VoxelCharacter({
               args={[0.15, 0.48, 0.02]}
               color={palette.innerShirt}
             />
-            {/* Shirt collar */}
+            {/* V-neck Shirt collar */}
             <VoxelBox
               position={[-0.06, 0.53, 0.148]}
               args={[0.07, 0.06, 0.025]}
@@ -811,6 +1051,29 @@ export default function VoxelCharacter({
             args={[0.16, 0.14, 0.18]}
             color={SKIN_COLOR}
           />
+          {/* Voxel Wristwatch for Kuliah & Kerja */}
+          {(outfit === "kuliah" || outfit === "kerja") && (
+            <group position={[0, -0.32, 0]}>
+              <VoxelBox
+                position={[0, 0, 0]}
+                args={[0.175, 0.045, 0.195]}
+                color="#0f172a"
+                roughness={0.4}
+              />
+              <VoxelBox
+                position={[0.088, 0, 0]}
+                args={[0.02, 0.055, 0.065]}
+                color="#cbd5e1"
+                roughness={0.25}
+                metalness={0.75}
+              />
+              <VoxelBox
+                position={[0.095, 0, 0]}
+                args={[0.01, 0.035, 0.045]}
+                color={outfit === "kerja" ? "#38bdf8" : "#1e293b"}
+              />
+            </group>
+          )}
         </group>
 
         {/* Neck */}
@@ -830,7 +1093,21 @@ export default function VoxelCharacter({
             roughness={0.7}
           />
 
-          {/* Eyes + Eye Highlights */}
+          {/* Expressive Eyebrows */}
+          <VoxelBox
+            position={[-0.14, 0.385, 0.306]}
+            args={[0.11, 0.028, 0.018]}
+            color={HAIR_COLOR}
+            roughness={0.8}
+          />
+          <VoxelBox
+            position={[0.14, 0.385, 0.306]}
+            args={[0.11, 0.028, 0.018]}
+            color={HAIR_COLOR}
+            roughness={0.8}
+          />
+
+          {/* Eyes + Eye Catchlights */}
           <VoxelBox
             position={[-0.14, 0.3, 0.305]}
             args={[0.08, 0.1, 0.02]}
@@ -844,13 +1121,13 @@ export default function VoxelCharacter({
             roughness={0.3}
           />
           <VoxelBox
-            position={[-0.125, 0.33, 0.315]}
-            args={[0.025, 0.025, 0.01]}
+            position={[-0.12, 0.33, 0.316]}
+            args={[0.026, 0.026, 0.01]}
             color="#ffffff"
           />
           <VoxelBox
-            position={[0.155, 0.33, 0.315]}
-            args={[0.025, 0.025, 0.01]}
+            position={[0.16, 0.33, 0.316]}
+            args={[0.026, 0.026, 0.01]}
             color="#ffffff"
           />
 
@@ -866,19 +1143,29 @@ export default function VoxelCharacter({
             color="#f4a29e"
           />
 
-          {/* Ears */}
+          {/* Ears + inner ear shade */}
           <VoxelBox
             position={[-0.34, 0.29, 0]}
-            args={[0.04, 0.12, 0.1]}
+            args={[0.045, 0.13, 0.1]}
+            color={SKIN_COLOR}
+          />
+          <VoxelBox
+            position={[-0.35, 0.29, 0.01]}
+            args={[0.03, 0.07, 0.05]}
             color={SKIN_SHADE}
           />
           <VoxelBox
             position={[0.34, 0.29, 0]}
-            args={[0.04, 0.12, 0.1]}
+            args={[0.045, 0.13, 0.1]}
+            color={SKIN_COLOR}
+          />
+          <VoxelBox
+            position={[0.35, 0.29, 0.01]}
+            args={[0.03, 0.07, 0.05]}
             color={SKIN_SHADE}
           />
 
-          {/* Layered Voxel Hair */}
+          {/* Layered Voxel Hair (sculpted top, textured bangs, sideburns, back) */}
           <VoxelBox
             position={[0, 0.63, 0]}
             args={[0.7, 0.12, 0.64]}
@@ -892,11 +1179,25 @@ export default function VoxelCharacter({
             roughness={0.85}
           />
           <VoxelBox
+            position={[0.14, 0.695, 0.08]}
+            args={[0.2, 0.05, 0.2]}
+            color={HAIR_COLOR}
+            roughness={0.85}
+          />
+          {/* Back hair with layered depth */}
+          <VoxelBox
             position={[0, 0.37, -0.3]}
             args={[0.7, 0.56, 0.08]}
             color={HAIR_COLOR}
             roughness={0.85}
           />
+          <VoxelBox
+            position={[0, 0.44, -0.335]}
+            args={[0.56, 0.34, 0.04]}
+            color={HAIR_HIGHLIGHT}
+            roughness={0.85}
+          />
+          {/* Side hair & sideburns */}
           <VoxelBox
             position={[-0.33, 0.45, -0.04]}
             args={[0.06, 0.36, 0.54]}
@@ -910,21 +1211,40 @@ export default function VoxelCharacter({
             roughness={0.85}
           />
           <VoxelBox
-            position={[0, 0.53, 0.3]}
-            args={[0.66, 0.12, 0.08]}
+            position={[-0.325, 0.36, 0.16]}
+            args={[0.05, 0.16, 0.12]}
             color={HAIR_COLOR}
             roughness={0.85}
           />
           <VoxelBox
-            position={[-0.18, 0.45, 0.305]}
-            args={[0.16, 0.08, 0.06]}
+            position={[0.325, 0.36, 0.16]}
+            args={[0.05, 0.16, 0.12]}
+            color={HAIR_COLOR}
+            roughness={0.85}
+          />
+          {/* Textured front bangs */}
+          <VoxelBox
+            position={[0, 0.54, 0.3]}
+            args={[0.66, 0.11, 0.08]}
             color={HAIR_COLOR}
             roughness={0.85}
           />
           <VoxelBox
-            position={[0.16, 0.46, 0.305]}
-            args={[0.2, 0.06, 0.06]}
+            position={[-0.19, 0.46, 0.308]}
+            args={[0.16, 0.09, 0.06]}
+            color={HAIR_COLOR}
+            roughness={0.85}
+          />
+          <VoxelBox
+            position={[0.02, 0.48, 0.312]}
+            args={[0.12, 0.07, 0.05]}
             color={HAIR_HIGHLIGHT}
+            roughness={0.85}
+          />
+          <VoxelBox
+            position={[0.19, 0.46, 0.308]}
+            args={[0.18, 0.08, 0.06]}
+            color={HAIR_COLOR}
             roughness={0.85}
           />
         </group>
