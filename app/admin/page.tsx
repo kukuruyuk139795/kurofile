@@ -4,6 +4,11 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
+import {
+  INPUT_LIMITS,
+  isValidEmail,
+  sanitizeHttpUrl,
+} from "@/lib/validation";
 
 type AdminTab = "profile" | "educations" | "skills" | "projects" | "messages";
 type OutfitKey = "sma" | "kuliah" | "kerja" | "casual";
@@ -168,12 +173,27 @@ export default function AdminPage() {
     };
   }, []);
 
+  const ensureAuthorized = useCallback((): boolean => {
+    if (!supabase || !session) {
+      showNotice("error", "Sesi admin tidak aktif. Silakan login kembali.");
+      return false;
+    }
+    return true;
+  }, [session, showNotice]);
+
   const loadAllData = useCallback(async () => {
     const client = supabase;
     if (!client) return;
 
     setIsLoadingData(true);
     try {
+      const { data: userData, error: userError } = await client.auth.getUser();
+      if (userError || !userData.user) {
+        setSession(null);
+        showNotice("error", "Sesi admin berakhir. Silakan login kembali.");
+        return;
+      }
+
       const [profileRes, eduRes, skillRes, projectRes, msgRes] =
         await Promise.all([
           client.from("profile").select("*").limit(1).maybeSingle(),
@@ -277,10 +297,21 @@ export default function AdminPage() {
 
     async function checkSession() {
       if (!client) return;
-      const { data } = await client.auth.getSession();
-      if (!isMounted) return;
-      setSession(data.session ?? null);
-      setIsCheckingAuth(false);
+      try {
+        const { data, error } = await client.auth.getSession();
+        if (!isMounted) return;
+        if (error || !data.session) {
+          setSession(null);
+          return;
+        }
+        const { data: userData, error: userError } = await client.auth.getUser();
+        if (!isMounted) return;
+        setSession(userError || !userData.user ? null : data.session);
+      } catch {
+        if (isMounted) setSession(null);
+      } finally {
+        if (isMounted) setIsCheckingAuth(false);
+      }
     }
 
     void checkSession();
@@ -310,25 +341,40 @@ export default function AdminPage() {
     e.preventDefault();
     if (!supabase) return;
 
+    const trimmedEmail = loginEmail.trim();
+    if (!isValidEmail(trimmedEmail)) {
+      setLoginError("Format email admin tidak valid.");
+      return;
+    }
+    if (!loginPassword || loginPassword.length > INPUT_LIMITS.password) {
+      setLoginError("Password wajib diisi (maks 128 karakter).");
+      return;
+    }
+
     setLoginError(null);
     setIsLoggingIn(true);
 
     try {
       const { error } = await supabase.auth.signInWithPassword({
-        email: loginEmail.trim(),
+        email: trimmedEmail,
         password: loginPassword,
       });
 
       if (error) {
-        setLoginError(error.message);
+        const isInvalidCreds = error.message
+          .toLowerCase()
+          .includes("invalid login credentials");
+        setLoginError(
+          isInvalidCreds
+            ? "Email atau password salah."
+            : "Autentikasi gagal. Periksa kembali kredensial Anda."
+        );
         return;
       }
 
       setLoginPassword("");
-    } catch (err) {
-      setLoginError(
-        err instanceof Error ? err.message : "Gagal melakukan login."
-      );
+    } catch {
+      setLoginError("Gagal menghubungi layanan autentikasi.");
     } finally {
       setIsLoggingIn(false);
     }
@@ -344,14 +390,62 @@ export default function AdminPage() {
   // --- PROFILE HANDLER ---
   const handleSaveProfile = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!supabase) return;
+    if (!ensureAuthorized() || !supabase) return;
+
+    const trimmedName = profileForm.name.trim();
+    const trimmedRole = profileForm.role.trim();
+    const trimmedBio = profileForm.bio.trim();
+    const trimmedEmail = profileForm.email.trim();
+    const rawGithubUrl = profileForm.github_url.trim();
+    const rawLinkedinUrl = profileForm.linkedin_url.trim();
+
+    if (!trimmedName || !trimmedRole || !trimmedBio || !trimmedEmail) {
+      showNotice("error", "Nama, role, bio, dan email wajib diisi.");
+      return;
+    }
+    if (
+      trimmedName.length > INPUT_LIMITS.name ||
+      trimmedRole.length > INPUT_LIMITS.role ||
+      trimmedBio.length > INPUT_LIMITS.bio ||
+      rawGithubUrl.length > INPUT_LIMITS.url ||
+      rawLinkedinUrl.length > INPUT_LIMITS.url
+    ) {
+      showNotice("error", "Salah satu field profil melebihi batas karakter.");
+      return;
+    }
+    if (!isValidEmail(trimmedEmail)) {
+      showNotice("error", "Format email profil tidak valid.");
+      return;
+    }
+
+    const safeGithubUrl = rawGithubUrl ? sanitizeHttpUrl(rawGithubUrl) : "";
+    if (rawGithubUrl && !safeGithubUrl) {
+      showNotice("error", "GitHub URL harus diawali http:// atau https://.");
+      return;
+    }
+    const safeLinkedinUrl = rawLinkedinUrl
+      ? sanitizeHttpUrl(rawLinkedinUrl)
+      : "";
+    if (rawLinkedinUrl && !safeLinkedinUrl) {
+      showNotice("error", "LinkedIn URL harus diawali http:// atau https://.");
+      return;
+    }
+
+    const payload = {
+      name: trimmedName,
+      role: trimmedRole,
+      bio: trimmedBio,
+      email: trimmedEmail,
+      github_url: safeGithubUrl ?? "",
+      linkedin_url: safeLinkedinUrl ?? "",
+    };
 
     setIsSaving(true);
     try {
       if (profileId) {
         const { error } = await supabase
           .from("profile")
-          .update(profileForm)
+          .update(payload)
           .eq("id", profileId);
 
         if (error) {
@@ -361,7 +455,7 @@ export default function AdminPage() {
       } else {
         const { data, error } = await supabase
           .from("profile")
-          .insert([profileForm])
+          .insert([payload])
           .select("id")
           .single();
 
@@ -372,6 +466,7 @@ export default function AdminPage() {
         if (data?.id) setProfileId(String(data.id));
       }
 
+      setProfileForm(payload);
       showNotice("success", "Profil berhasil diperbarui.");
     } finally {
       setIsSaving(false);
@@ -381,19 +476,38 @@ export default function AdminPage() {
   // --- EDUCATIONS HANDLERS ---
   const handleSaveEducation = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!supabase) return;
+    if (!ensureAuthorized() || !supabase) return;
+
+    const payload = {
+      level: eduForm.level.trim(),
+      outfit_key: eduForm.outfit_key,
+      institution: eduForm.institution.trim(),
+      period: eduForm.period.trim(),
+      description: eduForm.description.trim(),
+      sort_order: Number(eduForm.sort_order) || 0,
+    };
+
+    if (
+      !payload.level ||
+      !payload.institution ||
+      !payload.period ||
+      !payload.description
+    ) {
+      showNotice("error", "Semua kolom pendidikan wajib diisi.");
+      return;
+    }
+    if (
+      payload.level.length > INPUT_LIMITS.level ||
+      payload.institution.length > INPUT_LIMITS.institution ||
+      payload.period.length > INPUT_LIMITS.period ||
+      payload.description.length > INPUT_LIMITS.description
+    ) {
+      showNotice("error", "Input pendidikan melebihi batas karakter.");
+      return;
+    }
 
     setIsSaving(true);
     try {
-      const payload = {
-        level: eduForm.level.trim(),
-        outfit_key: eduForm.outfit_key,
-        institution: eduForm.institution.trim(),
-        period: eduForm.period.trim(),
-        description: eduForm.description.trim(),
-        sort_order: Number(eduForm.sort_order) || 0,
-      };
-
       if (editingEduId) {
         const { error } = await supabase
           .from("educations")
@@ -435,7 +549,7 @@ export default function AdminPage() {
   };
 
   const handleDeleteEducation = async (id: string) => {
-    if (!supabase) return;
+    if (!ensureAuthorized() || !supabase) return;
     setIsSaving(true);
     try {
       const { error } = await supabase.from("educations").delete().eq("id", id);
@@ -457,12 +571,19 @@ export default function AdminPage() {
   // --- SKILLS HANDLERS ---
   const handleAddSkill = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!supabase) return;
+    if (!ensureAuthorized() || !supabase) return;
 
     const trimmedName = skillForm.name.trim();
     const trimmedCategory = skillForm.category.trim();
     if (!trimmedName || !trimmedCategory) {
       showNotice("error", "Kategori dan nama keahlian wajib diisi.");
+      return;
+    }
+    if (
+      trimmedCategory.length > INPUT_LIMITS.skillCategory ||
+      trimmedName.length > INPUT_LIMITS.skillName
+    ) {
+      showNotice("error", "Kategori atau nama keahlian melebihi batas karakter.");
       return;
     }
 
@@ -490,7 +611,7 @@ export default function AdminPage() {
   };
 
   const handleDeleteSkill = async (id: string) => {
-    if (!supabase) return;
+    if (!ensureAuthorized() || !supabase) return;
     setIsSaving(true);
     try {
       const { error } = await supabase.from("skills").delete().eq("id", id);
@@ -508,7 +629,38 @@ export default function AdminPage() {
   // --- PROJECTS HANDLERS ---
   const handleSaveProject = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!supabase) return;
+    if (!ensureAuthorized() || !supabase) return;
+
+    const trimmedTitle = projectForm.title.trim();
+    const trimmedDescription = projectForm.description.trim();
+    const rawDemoUrl = projectForm.demo_url.trim();
+    const rawRepoUrl = projectForm.repo_url.trim();
+
+    if (!trimmedTitle || !trimmedDescription) {
+      showNotice("error", "Judul dan deskripsi proyek wajib diisi.");
+      return;
+    }
+    if (
+      trimmedTitle.length > INPUT_LIMITS.projectTitle ||
+      trimmedDescription.length > INPUT_LIMITS.description ||
+      projectForm.tagsText.length > INPUT_LIMITS.tagsText ||
+      rawDemoUrl.length > INPUT_LIMITS.url ||
+      rawRepoUrl.length > INPUT_LIMITS.url
+    ) {
+      showNotice("error", "Salah satu field proyek melebihi batas karakter.");
+      return;
+    }
+
+    const safeDemoUrl = rawDemoUrl ? sanitizeHttpUrl(rawDemoUrl) : "";
+    if (rawDemoUrl && !safeDemoUrl) {
+      showNotice("error", "Demo URL harus diawali http:// atau https://.");
+      return;
+    }
+    const safeRepoUrl = rawRepoUrl ? sanitizeHttpUrl(rawRepoUrl) : "";
+    if (rawRepoUrl && !safeRepoUrl) {
+      showNotice("error", "Repo URL harus diawali http:// atau https://.");
+      return;
+    }
 
     const tagsArray = projectForm.tagsText
       .split(",")
@@ -516,11 +668,11 @@ export default function AdminPage() {
       .filter(Boolean);
 
     const payload = {
-      title: projectForm.title.trim(),
-      description: projectForm.description.trim(),
+      title: trimmedTitle,
+      description: trimmedDescription,
       tags: tagsArray,
-      demo_url: projectForm.demo_url.trim(),
-      repo_url: projectForm.repo_url.trim(),
+      demo_url: safeDemoUrl ?? "",
+      repo_url: safeRepoUrl ?? "",
       sort_order: Number(projectForm.sort_order) || 0,
     };
 
@@ -567,7 +719,7 @@ export default function AdminPage() {
   };
 
   const handleDeleteProject = async (id: string) => {
-    if (!supabase) return;
+    if (!ensureAuthorized() || !supabase) return;
     setIsSaving(true);
     try {
       const { error } = await supabase.from("projects").delete().eq("id", id);
@@ -588,7 +740,7 @@ export default function AdminPage() {
 
   // --- MESSAGES HANDLER ---
   const handleDeleteMessage = async (id: string) => {
-    if (!supabase) return;
+    if (!ensureAuthorized() || !supabase) return;
     setIsSaving(true);
     try {
       const { error } = await supabase.from("messages").delete().eq("id", id);
@@ -677,6 +829,7 @@ export default function AdminPage() {
                 id="admin-email"
                 type="email"
                 required
+                maxLength={INPUT_LIMITS.email}
                 value={loginEmail}
                 onChange={(e) => setLoginEmail(e.target.value)}
                 placeholder="admin@email.com"
@@ -695,6 +848,7 @@ export default function AdminPage() {
                 id="admin-password"
                 type="password"
                 required
+                maxLength={INPUT_LIMITS.password}
                 value={loginPassword}
                 onChange={(e) => setLoginPassword(e.target.value)}
                 placeholder="••••••••"
@@ -867,6 +1021,7 @@ export default function AdminPage() {
                   <input
                     type="text"
                     required
+                    maxLength={INPUT_LIMITS.name}
                     value={profileForm.name}
                     onChange={(e) =>
                       setProfileForm((p) => ({ ...p, name: e.target.value }))
@@ -881,6 +1036,7 @@ export default function AdminPage() {
                   <input
                     type="text"
                     required
+                    maxLength={INPUT_LIMITS.role}
                     value={profileForm.role}
                     onChange={(e) =>
                       setProfileForm((p) => ({ ...p, role: e.target.value }))
@@ -897,6 +1053,7 @@ export default function AdminPage() {
                 <textarea
                   rows={4}
                   required
+                  maxLength={INPUT_LIMITS.bio}
                   value={profileForm.bio}
                   onChange={(e) =>
                     setProfileForm((p) => ({ ...p, bio: e.target.value }))
@@ -913,6 +1070,7 @@ export default function AdminPage() {
                   <input
                     type="email"
                     required
+                    maxLength={INPUT_LIMITS.email}
                     value={profileForm.email}
                     onChange={(e) =>
                       setProfileForm((p) => ({ ...p, email: e.target.value }))
@@ -926,6 +1084,7 @@ export default function AdminPage() {
                   </label>
                   <input
                     type="url"
+                    maxLength={INPUT_LIMITS.url}
                     value={profileForm.github_url}
                     onChange={(e) =>
                       setProfileForm((p) => ({
@@ -942,6 +1101,7 @@ export default function AdminPage() {
                   </label>
                   <input
                     type="url"
+                    maxLength={INPUT_LIMITS.url}
                     value={profileForm.linkedin_url}
                     onChange={(e) =>
                       setProfileForm((p) => ({
@@ -998,6 +1158,7 @@ export default function AdminPage() {
                     <input
                       type="text"
                       required
+                      maxLength={INPUT_LIMITS.level}
                       placeholder="SMA / Kuliah"
                       value={eduForm.level}
                       onChange={(e) =>
@@ -1036,6 +1197,7 @@ export default function AdminPage() {
                   <input
                     type="text"
                     required
+                    maxLength={INPUT_LIMITS.institution}
                     placeholder="Nama sekolah atau universitas"
                     value={eduForm.institution}
                     onChange={(e) =>
@@ -1053,6 +1215,7 @@ export default function AdminPage() {
                     <input
                       type="text"
                       required
+                      maxLength={INPUT_LIMITS.period}
                       placeholder="2022 - Sekarang"
                       value={eduForm.period}
                       onChange={(e) =>
@@ -1087,6 +1250,7 @@ export default function AdminPage() {
                   <textarea
                     rows={3}
                     required
+                    maxLength={INPUT_LIMITS.description}
                     value={eduForm.description}
                     onChange={(e) =>
                       setEduForm((p) => ({ ...p, description: e.target.value }))
@@ -1181,6 +1345,7 @@ export default function AdminPage() {
                   <input
                     type="text"
                     required
+                    maxLength={INPUT_LIMITS.skillCategory}
                     list="skill-categories"
                     value={skillForm.category}
                     onChange={(e) =>
@@ -1203,6 +1368,7 @@ export default function AdminPage() {
                   <input
                     type="text"
                     required
+                    maxLength={INPUT_LIMITS.skillName}
                     placeholder="Contoh: Next.js, Three.js"
                     value={skillForm.name}
                     onChange={(e) =>
@@ -1312,6 +1478,7 @@ export default function AdminPage() {
                   <input
                     type="text"
                     required
+                    maxLength={INPUT_LIMITS.projectTitle}
                     value={projectForm.title}
                     onChange={(e) =>
                       setProjectForm((p) => ({ ...p, title: e.target.value }))
@@ -1327,6 +1494,7 @@ export default function AdminPage() {
                   <textarea
                     rows={3}
                     required
+                    maxLength={INPUT_LIMITS.description}
                     value={projectForm.description}
                     onChange={(e) =>
                       setProjectForm((p) => ({
@@ -1344,6 +1512,7 @@ export default function AdminPage() {
                   </label>
                   <input
                     type="text"
+                    maxLength={INPUT_LIMITS.tagsText}
                     placeholder="Next.js, TypeScript, Supabase"
                     value={projectForm.tagsText}
                     onChange={(e) =>
@@ -1363,6 +1532,7 @@ export default function AdminPage() {
                     </label>
                     <input
                       type="url"
+                      maxLength={INPUT_LIMITS.url}
                       value={projectForm.demo_url}
                       onChange={(e) =>
                         setProjectForm((p) => ({
@@ -1379,6 +1549,7 @@ export default function AdminPage() {
                     </label>
                     <input
                       type="url"
+                      maxLength={INPUT_LIMITS.url}
                       value={projectForm.repo_url}
                       onChange={(e) =>
                         setProjectForm((p) => ({
@@ -1459,26 +1630,34 @@ export default function AdminPage() {
                     )}
                     <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
                       <div className="flex gap-3 text-xs font-medium text-sky-700">
-                        {project.demo_url && (
-                          <a
-                            href={project.demo_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="hover:underline"
-                          >
-                            Demo
-                          </a>
-                        )}
-                        {project.repo_url && (
-                          <a
-                            href={project.repo_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="hover:underline"
-                          >
-                            Repo
-                          </a>
-                        )}
+                        {(() => {
+                          const safeDemoUrl = sanitizeHttpUrl(project.demo_url);
+                          const safeRepoUrl = sanitizeHttpUrl(project.repo_url);
+                          return (
+                            <>
+                              {safeDemoUrl && (
+                                <a
+                                  href={safeDemoUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="hover:underline"
+                                >
+                                  Demo
+                                </a>
+                              )}
+                              {safeRepoUrl && (
+                                <a
+                                  href={safeRepoUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="hover:underline"
+                                >
+                                  Repo
+                                </a>
+                              )}
+                            </>
+                          );
+                        })()}
                       </div>
                       <div className="flex gap-2">
                         <button

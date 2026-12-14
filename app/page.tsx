@@ -20,6 +20,11 @@ import {
   mapSkillRows,
   normalizeOutfitKey,
 } from "@/lib/portfolioMapper";
+import {
+  INPUT_LIMITS,
+  isValidEmail,
+  sanitizeHttpUrl,
+} from "@/lib/validation";
 
 const SceneCanvas = dynamic(() => import("@/components/SceneCanvas"), {
   ssr: false,
@@ -121,7 +126,7 @@ export default function Home() {
               .order("sort_order", { ascending: true }),
             client
               .from("messages")
-              .select("id, sender_name, sender_email, message, created_at")
+              .select("id, sender_name, message, created_at")
               .order("created_at", { ascending: false })
               .limit(10),
           ]);
@@ -298,8 +303,19 @@ export default function Home() {
       return;
     }
 
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(trimmedEmail)) {
+    if (
+      trimmedName.length > INPUT_LIMITS.name ||
+      trimmedEmail.length > INPUT_LIMITS.email ||
+      trimmedMessage.length > INPUT_LIMITS.guestMessage
+    ) {
+      setSubmitStatus({
+        type: "error",
+        text: `Panjang input melebihi batas (Nama maks ${INPUT_LIMITS.name}, Email maks ${INPUT_LIMITS.email}, Pesan maks ${INPUT_LIMITS.guestMessage} karakter).`,
+      });
+      return;
+    }
+
+    if (!isValidEmail(trimmedEmail)) {
       setSubmitStatus({
         type: "error",
         text: "Format email belum valid. Contoh: nama@email.com",
@@ -516,21 +532,25 @@ export default function Home() {
               </div>
 
               <div className="flex flex-wrap gap-2.5 pt-2">
-                {profile.socials.map((social) => (
-                  <a
-                    key={social.label}
-                    href={social.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-2 rounded-xl border border-slate-200/90 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 shadow-xs transition hover:-translate-y-0.5 hover:border-slate-300 hover:text-slate-900"
-                  >
-                    <span className="font-semibold text-slate-900">
-                      {social.label}
-                    </span>
-                    <span className="text-slate-400">&bull;</span>
-                    <span className="text-slate-500">{social.handle}</span>
-                  </a>
-                ))}
+                {profile.socials.map((social) => {
+                  const safeUrl = sanitizeHttpUrl(social.url);
+                  if (!safeUrl) return null;
+                  return (
+                    <a
+                      key={social.label}
+                      href={safeUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-2 rounded-xl border border-slate-200/90 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 shadow-xs transition hover:-translate-y-0.5 hover:border-slate-300 hover:text-slate-900"
+                    >
+                      <span className="font-semibold text-slate-900">
+                        {social.label}
+                      </span>
+                      <span className="text-slate-400">&bull;</span>
+                      <span className="text-slate-500">{social.handle}</span>
+                    </a>
+                  );
+                })}
               </div>
             </section>
 
@@ -729,24 +749,35 @@ export default function Home() {
                       ))}
                     </div>
 
-                    <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-4 text-xs font-semibold">
-                      <a
-                        href={project.demoUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-slate-900 underline decoration-slate-300 underline-offset-4 transition hover:text-sky-700 hover:decoration-sky-400"
-                      >
-                        Demo Langsung &rarr;
-                      </a>
-                      <a
-                        href={project.repoUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-slate-600 transition hover:text-slate-900"
-                      >
-                        Repositori
-                      </a>
-                    </div>
+                    {(() => {
+                      const safeDemoUrl = sanitizeHttpUrl(project.demoUrl);
+                      const safeRepoUrl = sanitizeHttpUrl(project.repoUrl);
+                      if (!safeDemoUrl && !safeRepoUrl) return null;
+                      return (
+                        <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-slate-100 pt-4 text-xs font-semibold">
+                          {safeDemoUrl && (
+                            <a
+                              href={safeDemoUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-slate-900 underline decoration-slate-300 underline-offset-4 transition hover:text-sky-700 hover:decoration-sky-400"
+                            >
+                              Demo Langsung &rarr;
+                            </a>
+                          )}
+                          {safeRepoUrl && (
+                            <a
+                              href={safeRepoUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-slate-600 transition hover:text-slate-900"
+                            >
+                              Repositori
+                            </a>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </article>
                 ))}
               </div>
@@ -769,12 +800,18 @@ export default function Home() {
                 <p className="text-sm text-slate-600">
                   Punya ide proyek, peluang kolaborasi, atau sekadar ingin
                   menyapa? Tinggalkan pesan di bawah ini atau hubungi melalui{" "}
-                  <a
-                    href={`mailto:${profile.email}`}
-                    className="font-medium text-slate-900 underline decoration-slate-300 underline-offset-4 hover:decoration-slate-900"
-                  >
-                    {profile.email}
-                  </a>
+                  {isValidEmail(profile.email) ? (
+                    <a
+                      href={`mailto:${profile.email.trim()}`}
+                      className="font-medium text-slate-900 underline decoration-slate-300 underline-offset-4 hover:decoration-slate-900"
+                    >
+                      {profile.email}
+                    </a>
+                  ) : (
+                    <span className="font-medium text-slate-900">
+                      {profile.email}
+                    </span>
+                  )}
                   .
                 </p>
               </div>
@@ -797,6 +834,7 @@ export default function Home() {
                       name="name"
                       type="text"
                       required
+                      maxLength={INPUT_LIMITS.name}
                       disabled={isSubmitting}
                       value={guestName}
                       onChange={(e) => setGuestName(e.target.value)}
@@ -816,6 +854,7 @@ export default function Home() {
                       name="email"
                       type="email"
                       required
+                      maxLength={INPUT_LIMITS.email}
                       disabled={isSubmitting}
                       value={guestEmail}
                       onChange={(e) => setGuestEmail(e.target.value)}
@@ -837,6 +876,7 @@ export default function Home() {
                     name="message"
                     rows={3}
                     required
+                    maxLength={INPUT_LIMITS.guestMessage}
                     disabled={isSubmitting}
                     value={guestMessage}
                     onChange={(e) => setGuestMessage(e.target.value)}

@@ -7,6 +7,7 @@ import type {
   SkillGroup,
   SocialLink,
 } from "@/data/portfolioData";
+import { sanitizeHttpUrl } from "@/lib/validation";
 
 const VALID_OUTFITS: ReadonlySet<OutfitType> = new Set([
   "casual",
@@ -77,36 +78,43 @@ function toSocialLinks(
         (item): item is Record<string, unknown> =>
           typeof item === "object" && item !== null
       )
-      .map((item) => ({
-        label: String(item.label ?? item.name ?? "Link"),
-        handle: String(item.handle ?? item.username ?? item.url ?? ""),
-        url: String(item.url ?? "#"),
-      }))
-      .filter((item) => item.url !== "#");
+      .map((item) => {
+        const safeUrl = sanitizeHttpUrl(item.url);
+        if (!safeUrl) return null;
+        return {
+          label: String(item.label ?? item.name ?? "Link"),
+          handle: String(item.handle ?? item.username ?? safeUrl),
+          url: safeUrl,
+        };
+      })
+      .filter((item): item is SocialLink => item !== null);
 
     if (mapped.length > 0) return mapped;
   }
 
   const directLinks: SocialLink[] = [];
-  if (typeof raw.github_url === "string" && raw.github_url.trim()) {
+  const githubUrl = sanitizeHttpUrl(raw.github_url);
+  if (githubUrl) {
     directLinks.push({
       label: "GitHub",
       handle: String(raw.github_handle ?? "GitHub"),
-      url: raw.github_url.trim(),
+      url: githubUrl,
     });
   }
-  if (typeof raw.linkedin_url === "string" && raw.linkedin_url.trim()) {
+  const linkedinUrl = sanitizeHttpUrl(raw.linkedin_url);
+  if (linkedinUrl) {
     directLinks.push({
       label: "LinkedIn",
       handle: String(raw.linkedin_handle ?? "LinkedIn"),
-      url: raw.linkedin_url.trim(),
+      url: linkedinUrl,
     });
   }
-  if (typeof raw.instagram_url === "string" && raw.instagram_url.trim()) {
+  const instagramUrl = sanitizeHttpUrl(raw.instagram_url);
+  if (instagramUrl) {
     directLinks.push({
       label: "Instagram",
       handle: String(raw.instagram_handle ?? "Instagram"),
-      url: raw.instagram_url.trim(),
+      url: instagramUrl,
     });
   }
 
@@ -250,8 +258,8 @@ export function mapProjectRows(
     year: row.year ? String(row.year) : "",
     description: String(row.description ?? ""),
     techStack: toStringArray(row.tech_stack ?? row.techStack ?? row.tags),
-    demoUrl: String(row.demo_url ?? row.demoUrl ?? "#"),
-    repoUrl: String(row.repo_url ?? row.repoUrl ?? "#"),
+    demoUrl: sanitizeHttpUrl(row.demo_url ?? row.demoUrl) ?? "",
+    repoUrl: sanitizeHttpUrl(row.repo_url ?? row.repoUrl) ?? "",
   }));
 }
 
