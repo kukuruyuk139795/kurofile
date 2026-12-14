@@ -1,0 +1,285 @@
+import type { OutfitType } from "@/components/VoxelCharacter";
+import type {
+  EducationItem,
+  GuestbookMessage,
+  ProfileData,
+  ProjectItem,
+  SkillGroup,
+  SocialLink,
+} from "@/data/portfolioData";
+
+const VALID_OUTFITS: ReadonlySet<OutfitType> = new Set([
+  "casual",
+  "sma",
+  "kuliah",
+  "kerja",
+]);
+
+export function normalizeOutfitKey(raw: unknown): OutfitType {
+  if (typeof raw === "string") {
+    const normalized = raw.trim().toLowerCase() as OutfitType;
+    if (VALID_OUTFITS.has(normalized)) {
+      return normalized;
+    }
+  }
+  return "casual";
+}
+
+function toStringArray(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return raw
+      .map((item) => (typeof item === "string" ? item.trim() : String(item)))
+      .filter(Boolean);
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith("[")) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parsed
+            .map((item) =>
+              typeof item === "string" ? item.trim() : String(item)
+            )
+            .filter(Boolean);
+        }
+      } catch {
+        // Fall through to comma/newline split
+      }
+    }
+    return trimmed
+      .split(/\r?\n|,/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+function toSocialLinks(
+  raw: Record<string, unknown>,
+  fallback: SocialLink[]
+): SocialLink[] {
+  const candidate = raw.socials ?? raw.social_links;
+  let parsedList: unknown = candidate;
+
+  if (typeof candidate === "string") {
+    try {
+      parsedList = JSON.parse(candidate);
+    } catch {
+      parsedList = null;
+    }
+  }
+
+  if (Array.isArray(parsedList)) {
+    const mapped = parsedList
+      .filter(
+        (item): item is Record<string, unknown> =>
+          typeof item === "object" && item !== null
+      )
+      .map((item) => ({
+        label: String(item.label ?? item.name ?? "Link"),
+        handle: String(item.handle ?? item.username ?? item.url ?? ""),
+        url: String(item.url ?? "#"),
+      }))
+      .filter((item) => item.url !== "#");
+
+    if (mapped.length > 0) return mapped;
+  }
+
+  const directLinks: SocialLink[] = [];
+  if (typeof raw.github_url === "string" && raw.github_url.trim()) {
+    directLinks.push({
+      label: "GitHub",
+      handle: String(raw.github_handle ?? "GitHub"),
+      url: raw.github_url.trim(),
+    });
+  }
+  if (typeof raw.linkedin_url === "string" && raw.linkedin_url.trim()) {
+    directLinks.push({
+      label: "LinkedIn",
+      handle: String(raw.linkedin_handle ?? "LinkedIn"),
+      url: raw.linkedin_url.trim(),
+    });
+  }
+  if (typeof raw.instagram_url === "string" && raw.instagram_url.trim()) {
+    directLinks.push({
+      label: "Instagram",
+      handle: String(raw.instagram_handle ?? "Instagram"),
+      url: raw.instagram_url.trim(),
+    });
+  }
+
+  return directLinks.length > 0 ? directLinks : fallback;
+}
+
+export function mapProfileRow(
+  row: Record<string, unknown> | null,
+  fallback: ProfileData
+): ProfileData {
+  if (!row) return fallback;
+
+  return {
+    fullName: String(
+      row.full_name ?? row.fullName ?? row.name ?? fallback.fullName
+    ),
+    nickname: String(row.nickname ?? row.nick_name ?? fallback.nickname),
+    role: String(row.role ?? row.title ?? fallback.role),
+    headline: String(row.headline ?? row.tagline ?? fallback.headline),
+    bio: String(row.bio ?? row.about ?? fallback.bio),
+    location: String(row.location ?? fallback.location),
+    availability: String(
+      row.availability ?? row.status ?? fallback.availability
+    ),
+    email: String(row.email ?? fallback.email),
+    socials: toSocialLinks(row, fallback.socials),
+  };
+}
+
+export function mapEducationRows(
+  rows: Record<string, unknown>[] | null,
+  fallback: EducationItem[]
+): EducationItem[] {
+  if (!rows || rows.length === 0) return fallback;
+
+  return rows.map((row, index) => {
+    const outfitKey = normalizeOutfitKey(
+      row.outfit_key ?? row.outfitKey ?? row.outfit
+    );
+    const defaultBadge =
+      outfitKey === "sma"
+        ? "Mode: Seragam SMA"
+        : outfitKey === "kuliah"
+          ? "Mode: Almamater Kuliah"
+          : outfitKey === "kerja"
+            ? "Mode: Kerja"
+            : "Mode: Casual";
+
+    const highlights = toStringArray(row.highlights ?? row.achievements);
+
+    return {
+      id: String(row.id ?? `edu-${outfitKey}-${index}`),
+      level: String(
+        row.level ??
+          row.jenjang ??
+          (outfitKey === "sma"
+            ? "SMA"
+            : outfitKey === "kuliah"
+              ? "Kuliah"
+              : "Pendidikan")
+      ),
+      outfitKey,
+      modeBadge: String(row.mode_badge ?? row.modeBadge ?? defaultBadge),
+      institution: String(
+        row.institution ?? row.school_name ?? row.school ?? ""
+      ),
+      field: String(row.field ?? row.major ?? row.study_field ?? ""),
+      period: String(row.period ?? row.years ?? row.year ?? ""),
+      story: String(row.story ?? row.description ?? ""),
+      highlights,
+      sortOrder:
+        typeof row.sort_order === "number" ? row.sort_order : index + 1,
+    };
+  });
+}
+
+export function mapSkillRows(
+  rows: Record<string, unknown>[] | null,
+  fallback: SkillGroup[]
+): SkillGroup[] {
+  if (!rows || rows.length === 0) return fallback;
+
+  const hasGroupedItems = rows.some(
+    (row) => Array.isArray(row.items) || typeof row.items === "string"
+  );
+
+  if (hasGroupedItems) {
+    const mapped = rows
+      .map((row, index) => ({
+        category: String(row.category ?? row.name ?? `Kategori ${index + 1}`),
+        summary: String(row.summary ?? row.description ?? ""),
+        items: toStringArray(row.items),
+        sortOrder:
+          typeof row.sort_order === "number" ? row.sort_order : index + 1,
+      }))
+      .filter((group) => group.items.length > 0);
+
+    return mapped.length > 0 ? mapped : fallback;
+  }
+
+  // Handle flat rows: { name / skill_name, category, summary, sort_order }
+  const groupedMap = new Map<string, SkillGroup>();
+
+  rows.forEach((row, index) => {
+    const category = String(row.category ?? "Lainnya");
+    const skillName = String(
+      row.name ?? row.skill_name ?? row.title ?? ""
+    ).trim();
+    if (!skillName) return;
+
+    const existing = groupedMap.get(category);
+    if (existing) {
+      if (!existing.items.includes(skillName)) {
+        existing.items.push(skillName);
+      }
+    } else {
+      groupedMap.set(category, {
+        category,
+        summary: String(row.summary ?? row.description ?? ""),
+        items: [skillName],
+        sortOrder:
+          typeof row.sort_order === "number" ? row.sort_order : index + 1,
+      });
+    }
+  });
+
+  const result = Array.from(groupedMap.values());
+  return result.length > 0 ? result : fallback;
+}
+
+export function mapProjectRows(
+  rows: Record<string, unknown>[] | null,
+  fallback: ProjectItem[]
+): ProjectItem[] {
+  if (!rows || rows.length === 0) return fallback;
+
+  return rows.map((row, index) => ({
+    id: String(row.id ?? `project-${index}`),
+    title: String(row.title ?? row.name ?? "Proyek"),
+    category: row.category ? String(row.category) : "",
+    year: row.year ? String(row.year) : "",
+    description: String(row.description ?? ""),
+    techStack: toStringArray(row.tech_stack ?? row.techStack ?? row.tags),
+    demoUrl: String(row.demo_url ?? row.demoUrl ?? "#"),
+    repoUrl: String(row.repo_url ?? row.repoUrl ?? "#"),
+  }));
+}
+
+export function mapMessageRows(
+  rows: Record<string, unknown>[] | null
+): GuestbookMessage[] {
+  if (!rows || rows.length === 0) return [];
+
+  return rows.map((row, index) => {
+    const rawDate = row.created_at;
+    let formattedDate = "Baru saja";
+    if (typeof rawDate === "string" && rawDate) {
+      const date = new Date(rawDate);
+      if (!Number.isNaN(date.getTime())) {
+        formattedDate = date.toLocaleDateString("id-ID", {
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+        });
+      }
+    }
+
+    return {
+      id: String(row.id ?? `msg-${index}`),
+      name: String(row.sender_name ?? row.name ?? "Anonim"),
+      email: String(row.sender_email ?? row.email ?? ""),
+      message: String(row.message ?? ""),
+      createdAt: formattedDate,
+    };
+  });
+}
