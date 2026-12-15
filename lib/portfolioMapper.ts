@@ -57,6 +57,31 @@ function toStringArray(raw: unknown): string[] {
   return [];
 }
 
+function resolveSocialHandle(
+  explicitHandle: unknown,
+  url: string,
+  fallback: string
+): string {
+  if (typeof explicitHandle === "string" && explicitHandle.trim()) {
+    return explicitHandle.trim();
+  }
+  try {
+    const segments = new URL(url).pathname.split("/").filter(Boolean);
+    if (segments.length > 0) {
+      const candidate =
+        segments[0] === "in" && segments.length > 1 ? segments[1] : segments[0];
+      if (candidate) {
+        return url.includes("github.com") && !candidate.startsWith("@")
+          ? `@${candidate}`
+          : candidate;
+      }
+    }
+  } catch {
+    // Fallback below
+  }
+  return fallback;
+}
+
 function toSocialLinks(
   raw: Record<string, unknown>,
   fallback: SocialLink[]
@@ -97,7 +122,7 @@ function toSocialLinks(
   if (githubUrl) {
     directLinks.push({
       label: "GitHub",
-      handle: String(raw.github_handle ?? "GitHub"),
+      handle: resolveSocialHandle(raw.github_handle, githubUrl, "GitHub"),
       url: githubUrl,
     });
   }
@@ -105,7 +130,11 @@ function toSocialLinks(
   if (linkedinUrl) {
     directLinks.push({
       label: "LinkedIn",
-      handle: String(raw.linkedin_handle ?? "LinkedIn"),
+      handle: resolveSocialHandle(
+        raw.linkedin_handle,
+        linkedinUrl,
+        "LinkedIn"
+      ),
       url: linkedinUrl,
     });
   }
@@ -127,11 +156,19 @@ export function mapProfileRow(
 ): ProfileData {
   if (!row) return fallback;
 
+  const hasNicknameCol = "nickname" in row || "nick_name" in row;
+  const rawNickname =
+    typeof row.nickname === "string"
+      ? row.nickname.trim()
+      : typeof row.nick_name === "string"
+        ? row.nick_name.trim()
+        : "";
+
   return {
     fullName: String(
       row.full_name ?? row.fullName ?? row.name ?? fallback.fullName
     ),
-    nickname: String(row.nickname ?? row.nick_name ?? fallback.nickname),
+    nickname: hasNicknameCol ? rawNickname : fallback.nickname,
     role: String(row.role ?? row.title ?? fallback.role),
     headline: String(row.headline ?? row.tagline ?? fallback.headline),
     bio: String(row.bio ?? row.about ?? fallback.bio),

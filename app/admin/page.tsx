@@ -16,10 +16,13 @@ type OutfitKey = "sma" | "kuliah" | "kerja" | "casual";
 interface ProfileRow {
   id: string;
   name: string;
+  nickname: string;
   role: string;
   bio: string;
   github_url: string;
+  github_handle: string;
   linkedin_url: string;
+  linkedin_handle: string;
   email: string;
 }
 
@@ -80,10 +83,13 @@ const OUTFIT_OPTIONS: { value: OutfitKey; label: string }[] = [
 
 const EMPTY_PROFILE: Omit<ProfileRow, "id"> = {
   name: "",
+  nickname: "",
   role: "",
   bio: "",
   github_url: "",
+  github_handle: "",
   linkedin_url: "",
+  linkedin_handle: "",
   email: "",
 };
 
@@ -220,10 +226,13 @@ export default function AdminPage() {
         setProfileId(String(p.id ?? ""));
         setProfileForm({
           name: String(p.name ?? ""),
+          nickname: String(p.nickname ?? p.nick_name ?? ""),
           role: String(p.role ?? ""),
           bio: String(p.bio ?? ""),
           github_url: String(p.github_url ?? ""),
+          github_handle: String(p.github_handle ?? ""),
           linkedin_url: String(p.linkedin_url ?? ""),
+          linkedin_handle: String(p.linkedin_handle ?? ""),
           email: String(p.email ?? ""),
         });
       }
@@ -393,11 +402,14 @@ export default function AdminPage() {
     if (!ensureAuthorized() || !supabase) return;
 
     const trimmedName = profileForm.name.trim();
+    const trimmedNickname = profileForm.nickname.trim();
     const trimmedRole = profileForm.role.trim();
     const trimmedBio = profileForm.bio.trim();
     const trimmedEmail = profileForm.email.trim();
     const rawGithubUrl = profileForm.github_url.trim();
+    const trimmedGithubHandle = profileForm.github_handle.trim();
     const rawLinkedinUrl = profileForm.linkedin_url.trim();
+    const trimmedLinkedinHandle = profileForm.linkedin_handle.trim();
 
     if (!trimmedName || !trimmedRole || !trimmedBio || !trimmedEmail) {
       showNotice("error", "Nama, role, bio, dan email wajib diisi.");
@@ -405,10 +417,13 @@ export default function AdminPage() {
     }
     if (
       trimmedName.length > INPUT_LIMITS.name ||
+      trimmedNickname.length > INPUT_LIMITS.nickname ||
       trimmedRole.length > INPUT_LIMITS.role ||
       trimmedBio.length > INPUT_LIMITS.bio ||
       rawGithubUrl.length > INPUT_LIMITS.url ||
-      rawLinkedinUrl.length > INPUT_LIMITS.url
+      trimmedGithubHandle.length > INPUT_LIMITS.handle ||
+      rawLinkedinUrl.length > INPUT_LIMITS.url ||
+      trimmedLinkedinHandle.length > INPUT_LIMITS.handle
     ) {
       showNotice("error", "Salah satu field profil melebihi batas karakter.");
       return;
@@ -433,11 +448,14 @@ export default function AdminPage() {
 
     const payload = {
       name: trimmedName,
+      nickname: trimmedNickname,
       role: trimmedRole,
       bio: trimmedBio,
       email: trimmedEmail,
       github_url: safeGithubUrl ?? "",
+      github_handle: trimmedGithubHandle,
       linkedin_url: safeLinkedinUrl ?? "",
+      linkedin_handle: trimmedLinkedinHandle,
     };
 
     setIsSaving(true);
@@ -449,7 +467,15 @@ export default function AdminPage() {
           .eq("id", profileId);
 
         if (error) {
-          showNotice("error", `Gagal menyimpan profil: ${error.message}`);
+          const isSchemaErr =
+            error.message.includes("column") ||
+            error.message.includes("schema cache");
+          showNotice(
+            "error",
+            isSchemaErr
+              ? "Kolom nickname/handle belum ada di tabel profile Supabase. Tambahkan kolom nickname, github_handle, dan linkedin_handle terlebih dahulu."
+              : `Gagal menyimpan profil: ${error.message}`
+          );
           return;
         }
       } else {
@@ -460,7 +486,15 @@ export default function AdminPage() {
           .single();
 
         if (error) {
-          showNotice("error", `Gagal menyimpan profil: ${error.message}`);
+          const isSchemaErr =
+            error.message.includes("column") ||
+            error.message.includes("schema cache");
+          showNotice(
+            "error",
+            isSchemaErr
+              ? "Kolom nickname/handle belum ada di tabel profile Supabase. Tambahkan kolom nickname, github_handle, dan linkedin_handle terlebih dahulu."
+              : `Gagal menyimpan profil: ${error.message}`
+          );
           return;
         }
         if (data?.id) setProfileId(String(data.id));
@@ -1013,7 +1047,7 @@ export default function AdminPage() {
             </p>
 
             <form onSubmit={handleSaveProfile} className="mt-5 space-y-4">
-              <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid gap-4 sm:grid-cols-3">
                 <div className="space-y-1.5">
                   <label className="block text-xs font-semibold text-slate-700">
                     Nama (`name`)
@@ -1025,6 +1059,24 @@ export default function AdminPage() {
                     value={profileForm.name}
                     onChange={(e) =>
                       setProfileForm((p) => ({ ...p, name: e.target.value }))
+                    }
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-sm outline-none focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-100"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Nama Panggilan / Brand (`nickname`)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={INPUT_LIMITS.nickname}
+                    placeholder="Kuro"
+                    value={profileForm.nickname}
+                    onChange={(e) =>
+                      setProfileForm((p) => ({
+                        ...p,
+                        nickname: e.target.value,
+                      }))
                     }
                     className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-sm outline-none focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-100"
                   />
@@ -1097,6 +1149,27 @@ export default function AdminPage() {
                 </div>
                 <div className="space-y-1.5">
                   <label className="block text-xs font-semibold text-slate-700">
+                    Handle / Nama Git (`github_handle`)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={INPUT_LIMITS.handle}
+                    placeholder="@kuro-dev"
+                    value={profileForm.github_handle}
+                    onChange={(e) =>
+                      setProfileForm((p) => ({
+                        ...p,
+                        github_handle: e.target.value,
+                      }))
+                    }
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-sm outline-none focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-100"
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-700">
                     LinkedIn URL (`linkedin_url`)
                   </label>
                   <input
@@ -1107,6 +1180,24 @@ export default function AdminPage() {
                       setProfileForm((p) => ({
                         ...p,
                         linkedin_url: e.target.value,
+                      }))
+                    }
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-sm outline-none focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-100"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Handle LinkedIn (`linkedin_handle`)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={INPUT_LIMITS.handle}
+                    placeholder="Kurniawan (Kuro)"
+                    value={profileForm.linkedin_handle}
+                    onChange={(e) =>
+                      setProfileForm((p) => ({
+                        ...p,
+                        linkedin_handle: e.target.value,
                       }))
                     }
                     className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-sm outline-none focus:border-sky-400 focus:bg-white focus:ring-2 focus:ring-sky-100"

@@ -64,13 +64,6 @@ export const OUTFIT_CONFIG: Record<OutfitType, OutfitPalette> = {
   },
 };
 
-const CLICK_ACTIVITY_DIALOGS: Record<OutfitType, string> = {
-  sma: "Lagi nyatet materi algoritma nih! Halo!",
-  kuliah: "Lagi riset sistem informasi & ngoding tugas! Hai!",
-  kerja: "Lagi ngoding fitur baru sambil ngopi nih! Halo!",
-  casual: "Lagi santai di kamar nih! Selamat datang!",
-};
-
 const SKIN_COLOR = "#fbd3b6";
 const SKIN_SHADE = "#f1bfa0";
 const HAIR_COLOR = "#1f1d2b";
@@ -143,6 +136,8 @@ export default function VoxelCharacter({
     duration: number;
   } | null>(null);
   const bubbleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isThinkingRef = useRef(false);
+  const isMountedRef = useRef(true);
 
   const [hovered, setHovered] = useState(false);
   const [showBubble, setShowBubble] = useState(false);
@@ -160,7 +155,9 @@ export default function VoxelCharacter({
   }, [hovered]);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       if (bubbleTimerRef.current) {
         clearTimeout(bubbleTimerRef.current);
       }
@@ -265,22 +262,55 @@ export default function VoxelCharacter({
     };
   }, [interactionEvent]);
 
-  const handleCharacterClick = (e: ThreeEvent<MouseEvent>) => {
+  const handleCharacterClick = async (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation();
+    if (isThinkingRef.current) return;
+
+    isThinkingRef.current = true;
     actionTimerRef.current = 0;
     isInteractiveWaveRef.current = true;
     objectReactionRef.current = null;
     playObjectSound("jump");
 
-    setBubbleMessage(CLICK_ACTIVITY_DIALOGS[outfit]);
+    setBubbleMessage("Sebentar, lagi mikir...");
     setShowBubble(true);
 
     if (bubbleTimerRef.current) {
       clearTimeout(bubbleTimerRef.current);
     }
-    bubbleTimerRef.current = setTimeout(() => {
-      setShowBubble(false);
-    }, BUBBLE_DURATION_MS);
+
+    try {
+      const response = await fetch(
+        `/api/character-chat?outfit=${encodeURIComponent(outfit)}`,
+        { cache: "no-store" }
+      );
+      if (!response.ok) {
+        throw new Error("Failed to fetch character chat");
+      }
+
+      const data = (await response.json()) as { message?: unknown };
+      if (!isMountedRef.current) return;
+
+      const nextMessage =
+        typeof data.message === "string" && data.message.trim()
+          ? data.message.trim()
+          : "Lagi santai di kamar nih! Selamat datang!";
+      setBubbleMessage(nextMessage);
+    } catch {
+      if (!isMountedRef.current) return;
+      setBubbleMessage("Lagi santai di kamar nih! Selamat datang!");
+    } finally {
+      isThinkingRef.current = false;
+      if (isMountedRef.current) {
+        setShowBubble(true);
+        if (bubbleTimerRef.current) {
+          clearTimeout(bubbleTimerRef.current);
+        }
+        bubbleTimerRef.current = setTimeout(() => {
+          setShowBubble(false);
+        }, BUBBLE_DURATION_MS);
+      }
+    }
   };
 
   useFrame((state, delta) => {

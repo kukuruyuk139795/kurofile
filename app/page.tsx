@@ -55,12 +55,21 @@ const OUTFIT_CONTROLS: { id: OutfitType; shortLabel: string; label: string }[] =
     { id: "kerja", shortLabel: "Kerja", label: "Mode Kerja" },
   ];
 
-const DIALOG_BY_OUTFIT: Record<OutfitType, string> = {
-  casual: "Mode santai! Halo, selamat datang di portofolio Kuro.",
-  sma: "Masa SMA! Awal mula jatuh cinta pada logika & pemrograman.",
-  kuliah: "Masa kuliah! Mendalami Sistem Informasi & proyek web modern.",
-  kerja: "Mode kerja! Ini beberapa proyek unggulan yang pernah dibangun.",
-};
+function getDefaultOutfitDialog(
+  outfit: OutfitType,
+  displayName: string
+): string {
+  switch (outfit) {
+    case "casual":
+      return `Mode santai! Halo, selamat datang di portofolio ${displayName}.`;
+    case "sma":
+      return "Masa SMA! Awal mula jatuh cinta pada logika & pemrograman.";
+    case "kuliah":
+      return "Masa kuliah! Mendalami Sistem Informasi & proyek web modern.";
+    case "kerja":
+      return "Mode kerja! Ini beberapa proyek unggulan yang pernah dibangun.";
+  }
+}
 
 export default function Home() {
   const [activeOutfit, setActiveOutfit] = useState<OutfitType>("casual");
@@ -232,7 +241,13 @@ export default function Home() {
           const nextOutfit = normalizeOutfitKey(rawKey);
           const customDialog = el.dataset.outfitDialog;
           setActiveOutfit(nextOutfit);
-          setActiveDialog(customDialog || DIALOG_BY_OUTFIT[nextOutfit]);
+          setActiveDialog(
+            customDialog ||
+              getDefaultOutfitDialog(
+                nextOutfit,
+                profile.nickname || profile.fullName
+              )
+          );
         }
       },
       {
@@ -270,7 +285,7 @@ export default function Home() {
       outfitObserver.disconnect();
       navObserver.disconnect();
     };
-  }, [educations]);
+  }, [educations, profile.nickname, profile.fullName]);
 
   const handleManualOutfitChange = (nextOutfit: OutfitType) => {
     setActiveDialog(undefined);
@@ -393,7 +408,7 @@ export default function Home() {
             className="hidden shrink-0 items-center gap-2 rounded-full px-3 py-1 text-xs font-bold tracking-tight text-slate-900 sm:flex"
           >
             <span className="h-2 w-2 rounded-full bg-sky-500" />
-            {profile.nickname}.dev
+            {profile.nickname ? `${profile.nickname}.dev` : profile.fullName}
           </a>
           <span
             aria-hidden="true"
@@ -479,7 +494,10 @@ export default function Home() {
             <section
               id="beranda"
               data-outfit-key="casual"
-              data-outfit-dialog="Mode santai! Halo, selamat datang di portofolio Kuro."
+              data-outfit-dialog={getDefaultOutfitDialog(
+                "casual",
+                profile.nickname || profile.fullName
+              )}
               className="scroll-mt-[44vh] space-y-6 pt-2 lg:flex lg:min-h-[72vh] lg:scroll-mt-24 lg:flex-col lg:justify-center"
             >
               <div className="flex flex-wrap items-center gap-2">
@@ -500,7 +518,10 @@ export default function Home() {
 
               <div className="space-y-3">
                 <p className="text-sm font-semibold tracking-wide text-slate-500 uppercase">
-                  {profile.fullName} &ldquo;{profile.nickname}&rdquo;
+                  {profile.fullName}
+                  {profile.nickname ? (
+                    <> &ldquo;{profile.nickname}&rdquo;</>
+                  ) : null}
                 </p>
                 <h1 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl xl:text-5xl">
                   {profile.role}
@@ -588,7 +609,10 @@ export default function Home() {
                       key={edu.id}
                       id={sectionDomId}
                       data-outfit-key={edu.outfitKey}
-                      data-outfit-dialog={DIALOG_BY_OUTFIT[edu.outfitKey]}
+                      data-outfit-dialog={getDefaultOutfitDialog(
+                        edu.outfitKey,
+                        profile.nickname || profile.fullName
+                      )}
                       className={`scroll-mt-[44vh] rounded-2xl border bg-white p-6 shadow-xs transition-all lg:scroll-mt-24 ${
                         isCurrentOutfit
                           ? "border-sky-300 ring-2 ring-sky-100"
@@ -943,7 +967,8 @@ export default function Home() {
               </div>
 
               <footer className="border-t border-slate-200/80 pt-6 text-xs text-slate-500">
-                &copy; 2026 {profile.fullName} ({profile.nickname}). Dibangun
+                &copy; 2026 {profile.fullName}
+                {profile.nickname ? ` (${profile.nickname})` : ""}. Dibangun
                 dengan Next.js &amp; React Three Fiber.
               </footer>
             </section>

@@ -4,6 +4,8 @@
 
 export const INPUT_LIMITS = {
   name: 100,
+  nickname: 40,
+  handle: 60,
   email: 254,
   password: 128,
   role: 120,
